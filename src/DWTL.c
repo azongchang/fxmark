@@ -106,10 +106,9 @@ static int pre_work(struct worker *worker)
           goto out;
         }
         if (rc < 0 && errno == ENOSPC) {
-          if (prepared_target_pages) {
-            rc = ENOSPC;
-            goto err_out;
-          }
+          fprintf(stderr, "# CAPACITY_STOP phase=init bench=DWTL worker=%d prepared=%llu target=%llu errno=28\n",
+                  worker->id, (unsigned long long)worker->private[0],
+                  (unsigned long long)prepared_target_pages);
           /* The loop counter is the number of completed pages.  Do not
            * decrement it: an ENOSPC write did not advance the counter,
            * and decrementing from zero wraps the uint64_t value. */

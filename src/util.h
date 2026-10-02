@@ -2,7 +2,11 @@
 #ifndef __UTIL_H__
 #define __UTIL_H__
 
+#include <stdint.h>
+
 int mkdir_p(const char *path);
+/* Zero retains historical timed input. Invalid limits fail before work. */
+int fxmark_file_limit(uint64_t *limit);
 
 inline static unsigned int pseudo_random(unsigned int x_n)
 {

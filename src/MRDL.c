@@ -41,13 +41,19 @@ static int pre_work(struct worker *worker)
 	struct bench *bench = worker->bench;
 	char path[PATH_MAX];
 	int fd, rc = 0;
+	uint64_t limit;
 
-	/* perform pre_work for bench->duration */
+	rc = fxmark_file_limit(&limit);
+	if (rc)
+		return rc;
+	stop_pre_work = 0;
+	/* A fixed input is independent of worker speed and duration. */
 	if (signal(SIGALRM, sighandler) == SIG_ERR) {
 		rc = errno;
 		goto err_out;
 	}
-	alarm(bench->duration);
+	if (!limit)
+		alarm(bench->duration);
 
 	/* create private directory */
 	set_test_root(worker, path);
@@ -55,16 +61,22 @@ static int pre_work(struct worker *worker)
 	if (rc) goto err_out;
 
 	/* create files at the private directory */
-	for (; !stop_pre_work; ++worker->private[0]) {
+	for (; !stop_pre_work && (!limit || worker->private[0] < limit);
+	     ++worker->private[0]) {
 		set_test_file(worker, worker->private[0], path);
 		if ((fd = open(path, O_CREAT | O_RDWR, S_IRWXU)) == -1) {
-			if (errno == ENOSPC)
+			if (errno == ENOSPC) {
+				fprintf(stderr, "# CAPACITY_STOP phase=init bench=MRDL worker=%d prepared=%llu target=%llu errno=28\n",
+					worker->id, (unsigned long long)worker->private[0],
+					(unsigned long long)limit);
 				goto out;
+			}
 			goto err_out;
 		}
 		close(fd);
 	}
 out:
+	alarm(0);
 	return rc; 
 err_out:
 	rc = errno;

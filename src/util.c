@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <stdio.h>
 #include <stdlib.h>
+#include "util.h"
 #include <linux/limits.h>
 #include <errno.h>
 #include <string.h>
@@ -38,5 +39,25 @@ int mkdir_p(const char *path)
 				break;
 		}
 	}
+	return 0;
+}
+
+/* Shared bound for private-directory creation/preparation, not a rate cap. */
+int fxmark_file_limit(uint64_t *limit)
+{
+	const char *value = getenv("FXMARK_FILE_LIMIT");
+	char *end;
+	unsigned long long count;
+
+	*limit = 0;
+	if (!value || !*value)
+		return 0;
+	if (*value < '0' || *value > '9')
+		return EINVAL;
+	errno = 0;
+	count = strtoull(value, &end, 10);
+	if (errno || *end)
+		return EINVAL;
+	*limit = count;
 	return 0;
 }

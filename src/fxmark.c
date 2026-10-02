@@ -173,6 +173,7 @@ static void usage(FILE *out)
 	struct bench_desc *bd = bench_table; 
 
 	fprintf(out, "Usage: %s\n", __progname);
+	fprintf(out, "  environment FXMARK_FILE_LIMIT: fixed MRDL/MWRM input and MWCL per-worker cap (0=timed)\n");
 	fprintf(out, "  --type     = benchmark type\n");
 	for (; bd->name != NULL; ++bd)
 		fprintf(out, "    %s: %s\n", bd->name, bd->desc);

@@ -63,7 +63,8 @@ static int pre_work(struct worker *worker)
         rc = errno;
         goto err_out;
     }
-    alarm(bench->duration * 3);
+    if (!prepared_target)
+        alarm(bench->duration * 3);
 
     /* creating private directory */
     set_test_root(worker, path);
@@ -77,6 +78,9 @@ static int pre_work(struct worker *worker)
         set_test_file(worker, worker->private[0], path);
         if ((fd = open(path, O_CREAT | O_RDWR, S_IRWXU)) == -1) {
             if (errno == ENOSPC) {
+                fprintf(stderr, "# CAPACITY_STOP phase=init bench=MWUL worker=%d prepared=%llu target=%llu errno=28\n",
+                        worker->id, (unsigned long long)worker->private[0],
+                        (unsigned long long)prepared_target);
 		rc = 0;
                 goto out;
             }

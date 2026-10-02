@@ -33,19 +33,34 @@ static int main_work(struct worker *worker)
 	struct bench *bench = worker->bench;
 	uint64_t iter;
 	int rc = 0;
+	uint64_t limit;
+
+	rc = fxmark_file_limit(&limit);
+	if (rc)
+		return rc;
 
 	set_test_root(worker, test_root);
-	for (iter = 0; !bench->stop; ++iter) {
+	for (iter = 0; !bench->stop && (!limit || iter < limit); ++iter) {
 		char file[PATH_MAX];
 		int fd;
 		/* create and close */
 		snprintf(file, PATH_MAX, "%s/n_inode_alloc-%" PRIu64 ".dat", 
 			 test_root, iter);
-		if ((fd = open(file, O_CREAT | O_RDWR, S_IRWXU)) == -1)
+		if ((fd = open(file, O_CREAT | O_RDWR, S_IRWXU)) == -1) {
+			if (errno == ENOSPC) {
+				fprintf(stderr, "# CAPACITY_STOP phase=work bench=MWCL worker=%d created=%llu target=%llu errno=28\n",
+					worker->id, (unsigned long long)iter,
+					(unsigned long long)limit);
+				worker->work_done = 1;
+				goto out;
+			}
 			goto err_out;
+		}
 		close(fd);
 	}
 out:
+	if (!rc && limit && iter == limit)
+		worker->work_done = 1;
 	worker->works = (double)iter;
 	return rc;
 err_out:
