@@ -6,6 +6,9 @@
 #include <errno.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <inttypes.h>
+#include "fxmark.h"
 
 int mkdir_p(const char *path)
 {
@@ -43,6 +46,33 @@ int mkdir_p(const char *path)
 }
 
 /* Shared bound for private-directory creation/preparation, not a rate cap. */
+void fxmark_resource_failure(struct worker *worker, const char *phase,
+			     const char *operation, int error,
+			     uint64_t prepared, uint64_t target)
+{
+	struct statvfs space = {0};
+	const char *kind;
+	int saved_errno = errno, stat_error;
+
+	switch (error) {
+	case ENOSPC: kind = "filesystem_capacity"; break;
+	case EDQUOT: kind = "quota"; break;
+	case ENOMEM: kind = "memory_allocation"; break;
+	default: return;
+	}
+	stat_error = statvfs(fx_opt_worker(worker)->root, &space) ? errno : 0;
+	fprintf(stderr, "# RESOURCE_FAILURE phase=%s operation=%s worker=%d "
+		"errno=%d kind=%s prepared=%" PRIu64 " target=%" PRIu64
+		" statvfs_errno=%d blocks=%ju bfree=%ju bavail=%ju "
+		"files=%ju ffree=%ju favail=%ju frsize=%ju\n",
+		phase, operation, worker->id, error, kind, prepared, target,
+		stat_error, (uintmax_t)space.f_blocks, (uintmax_t)space.f_bfree,
+		(uintmax_t)space.f_bavail, (uintmax_t)space.f_files,
+		(uintmax_t)space.f_ffree, (uintmax_t)space.f_favail,
+		(uintmax_t)space.f_frsize);
+	errno = saved_errno;
+}
+
 int fxmark_file_limit(uint64_t *limit)
 {
 	const char *value = getenv("FXMARK_FILE_LIMIT");
@@ -59,5 +89,13 @@ int fxmark_file_limit(uint64_t *limit)
 	if (errno || *end)
 		return EINVAL;
 	*limit = count;
+	return 0;
+}
+
+int fxmark_file_share(uint64_t total, int workers, int id, uint64_t *share)
+{
+	if (workers <= 0 || id < 0 || id >= workers)
+		return EINVAL;
+	*share = total / workers + ((uint64_t)id < total % workers);
 	return 0;
 }

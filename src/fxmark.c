@@ -35,7 +35,7 @@ static struct bench_desc bench_table[] = {
 	  &n_file_rename_ops },
 	{ "DRBL", "file read: each process read a block of its private file",
 	  &n_file_rd_ops },
-	{ "DRBL_bg", "file read with a background writer", &n_file_rd_ops },
+	{ "DRBL_bg", "file read with a background writer", &n_file_rd_bg_ops },
 	{ "DRBM",
 	  "shared file read: each process reads its private region of the shared file",
 	  &n_shfile_rd_ops },
@@ -173,7 +173,7 @@ static void usage(FILE *out)
 	struct bench_desc *bd = bench_table; 
 
 	fprintf(out, "Usage: %s\n", __progname);
-	fprintf(out, "  environment FXMARK_FILE_LIMIT: fixed MRDL/MWRM input and MWCL per-worker cap (0=timed)\n");
+	fprintf(out, "  environment FXMARK_FILE_LIMIT: MRDL per-worker input, MWRM total input, MWCL per-worker cap (0=timed)\n");
 	fprintf(out, "  --type     = benchmark type\n");
 	for (; bd->name != NULL; ++bd)
 		fprintf(out, "    %s: %s\n", bd->name, bd->desc);

@@ -49,19 +49,32 @@ static int pre_work(struct worker *worker)
 {
 	struct bench *bench = worker->bench;
 	char path[PATH_MAX];
-	int fd, rm_cnt, i, rc = 0;
-	uint64_t limit;
+	int fd, rc = 0;
+	uint64_t total, limit = 0, rm_cnt, i;
 
-	rc = fxmark_file_limit(&limit);
+	rc = fxmark_file_limit(&total);
 	if (rc)
 		return rc;
+	if (total) {
+		rc = fxmark_file_share(total, bench->ncpu, worker->id, &limit);
+		if (rc)
+			return rc;
+		rc = fxmark_file_share(total / 20 + 1, bench->ncpu,
+				       worker->id, &rm_cnt);
+		if (rc)
+			return rc;
+		fprintf(stderr, "# INIT_TARGET bench=MWRM worker=%d total=%llu create_target=%llu remove_target=%llu kept_target=%llu\n",
+			worker->id, (unsigned long long)total,
+			(unsigned long long)limit, (unsigned long long)rm_cnt,
+			(unsigned long long)(limit - rm_cnt));
+	}
 	stop_pre_work = 0;
-	/* A fixed input is independent of worker speed and duration. */
+	/* Fixed total input, independent of worker count, speed and duration. */
 	if (signal(SIGALRM, sighandler) == SIG_ERR) {
 		rc = errno;
 		goto err_out;
 	}
-	if (!limit)
+	if (!total)
 		alarm(bench->duration);
 
 	/* create private directory */
@@ -70,7 +83,7 @@ static int pre_work(struct worker *worker)
 	if (rc) goto err_out;
 
 	/* create files at the private directory */
-	for (; !stop_pre_work && (!limit || worker->private[0] < limit);
+	for (; !stop_pre_work && (!total || worker->private[0] < limit);
 	     ++worker->private[0]) {
 		set_test_file(worker, worker->private[0], path);
 		if ((fd = open(path, O_CREAT | O_RDWR, S_IRWXU)) == -1) {
@@ -86,8 +99,11 @@ static int pre_work(struct worker *worker)
 	}
 end_create:
 
-	/* remove 5% of files to avoid ENOSPC error while move files */
-	rm_cnt = ((double)worker->private[0] * 0.05) + 1;
+	/* Reserve 5%+1 globally; rounding must not grow with worker count.
+	 * Only the explicit zero/timed mode retains a per-worker reserve.
+	 */
+	if (!total)
+		rm_cnt = worker->private[0] / 20 + 1;
 	for (i = 0; worker->private[0] > 0 && i < rm_cnt; ++i) {
 		--worker->private[0];
 		set_test_file(worker, worker->private[0], path);
