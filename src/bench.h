@@ -62,6 +62,9 @@ struct worker {
 
 	uint64_t private[WORKER_MAX_PRIVATE];
 	char *page;		/*private data buffer*/
+	/* Preserve the existing main_work timestamps, before post_work. */
+	volatile uint64_t core_start_us;
+	volatile uint64_t core_end_us;
 } CACHELINE_ALIGNED;
 
 struct bench *alloc_bench(int ncpu, int nbg);

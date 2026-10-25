@@ -235,6 +235,8 @@ static void worker_main(void *arg)
 	}
 err_out:
 	worker->ret = err;
+	worker->core_start_us = s_us;
+	worker->core_end_us = e_us;
 	worker->usecs = e_us - s_us;
 	wmb();
 	worker->clocks = e_clk - s_clk;
@@ -492,6 +494,63 @@ void run_bench(struct bench *bench)
 	}
 }
 
+/* Report after every worker has returned. These are the timestamps already
+ * taken around main_work, so preparation/profiling/cleanup add no core time.
+ * Keep the legacy average/rate row; the explicit spans qualify strict limits.
+ */
+static void report_core_window(struct bench *bench, FILE *out)
+{
+	uint64_t first = UINT64_MAX, last = 0, longest = 0;
+	uint64_t fg_first = UINT64_MAX, fg_last = 0, fg_longest = 0;
+	int i, foreground = 0;
+
+	for (i = 0; i < bench->ncpu; i++) {
+		struct worker *w = &bench->workers[i];
+
+		if (!w->core_start_us || w->core_end_us < w->core_start_us ||
+		    w->usecs != w->core_end_us - w->core_start_us) {
+			fprintf(out, "# CORE_WINDOW_INVALID worker=%d\n", i);
+			return;
+		}
+		if (w->core_start_us < first)
+			first = w->core_start_us;
+		if (w->core_end_us > last)
+			last = w->core_end_us;
+		if (w->usecs > longest)
+			longest = w->usecs;
+		if (!w->is_bg) {
+			foreground++;
+			if (w->core_start_us < fg_first)
+				fg_first = w->core_start_us;
+			if (w->core_end_us > fg_last)
+				fg_last = w->core_end_us;
+			if (w->usecs > fg_longest)
+				fg_longest = w->usecs;
+		}
+	}
+	if (!foreground || foreground != bench->ncpu - bench->nbg) {
+		fprintf(out, "# CORE_WINDOW_INVALID foreground=%d\n", foreground);
+		return;
+	}
+	for (i = 0; i < bench->ncpu; i++) {
+		struct worker *w = &bench->workers[i];
+
+		fprintf(out, "# CORE_WORKER index=%d cpu=%d bg=%d start_us=%llu "
+			"end_us=%llu elapsed_us=%llu works=%.17g done=%d\n",
+			i, w->id, !!w->is_bg,
+			(unsigned long long)w->core_start_us,
+			(unsigned long long)w->core_end_us,
+			(unsigned long long)w->usecs, w->works, !!w->work_done);
+	}
+	fprintf(out, "# CORE_WINDOW version=1 clock=monotonic workers=%d "
+		"foreground=%d requested_secs=%u span_us=%llu max_worker_us=%llu "
+		"fg_span_us=%llu fg_max_worker_us=%llu\n",
+		bench->ncpu, foreground, bench->duration,
+		(unsigned long long)(last - first), (unsigned long long)longest,
+		(unsigned long long)(fg_last - fg_first),
+		(unsigned long long)fg_longest);
+}
+
 void report_bench(struct bench *bench, FILE *out)
 {
 	static char *empty_str = "";
@@ -521,6 +580,8 @@ void report_bench(struct bench *bench, FILE *out)
         }
         if (failed)
                 return;
+
+	report_core_window(bench, out);
 
         /* if report_bench is overloaded */ 
         if (bench->ops.report_bench) {
