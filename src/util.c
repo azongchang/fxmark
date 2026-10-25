@@ -99,3 +99,32 @@ int fxmark_file_share(uint64_t total, int workers, int id, uint64_t *share)
 	*share = total / workers + ((uint64_t)id < total % workers);
 	return 0;
 }
+
+unsigned int fxmark_path_fanout(void)
+{
+	const char *value = getenv("FXMARK_PATH_BRANCHES");
+
+	if (!value)
+		return 8;
+	if (value[0] < '2' || value[0] > '8' || value[1])
+		return 0;
+	return value[0] - '0';
+}
+
+/* The runner verifies the complete name/inode set between phases. Each real
+ * pre_work still checks its partition; a reuse request never creates inputs. */
+int fxmark_dataset_mode(const char *protocol)
+{
+    const char *value = getenv("FXMARK_DATASET_PROTOCOL");
+    if (!value)
+        return 0;
+    return !strcmp(value, protocol) ? 1 : -EINVAL;
+}
+
+int fxmark_dataset_file(const char *path)
+{
+    struct stat st;
+    if (lstat(path, &st))
+        return errno;
+    return S_ISREG(st.st_mode) && st.st_size == 0 && st.st_nlink == 1 ? 0 : EINVAL;
+}

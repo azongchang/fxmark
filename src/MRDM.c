@@ -34,11 +34,13 @@ static int pre_work(struct worker *worker)
 	struct bench *bench = worker->bench;
 	char path[PATH_MAX];
 	int fd, rc;
+	int reuse = fxmark_dataset_mode("shared-readdir-v1");
 	uint64_t total = 32768, id;
 	unsigned int index = worker - bench->workers;
 	const char *value = getenv("FXMARK_MRDM_FILES");
 	char *end;
 
+	if (reuse < 0) return -reuse;
 	/* Fixed shared directory, independent of worker count and FS speed. */
 	if (value) {
 		if (*value < '0' || *value > '9')
@@ -53,12 +55,18 @@ static int pre_work(struct worker *worker)
 
 	/* create private directory */
 	set_test_root(worker, path);
-	rc = mkdir_p(path);
+	rc = reuse ? 0 : mkdir_p(path);
 	if (rc) return rc;
 
 	/* create files at the private directory */
 	for (id = index; id < total; id += bench->ncpu) {
 		set_test_file(worker, id, path);
+		if (reuse) {
+			rc = fxmark_dataset_file(path);
+			if (rc) return rc;
+			++worker->private[0];
+			continue;
+		}
 		fd = open(path, O_CREAT | O_EXCL | O_RDWR, S_IRWXU);
 		if (fd == -1)
 			return errno;

@@ -34,6 +34,8 @@ static int main_work(struct worker *worker)
 	uint64_t iter;
 	int rc = 0;
 	uint64_t limit;
+	int reuse = fxmark_dataset_mode("private-files-v1");
+	if (reuse < 0) return -reuse;
 
 	rc = fxmark_file_limit(&limit);
 	if (rc)
@@ -46,7 +48,7 @@ static int main_work(struct worker *worker)
 		/* create and close */
 		snprintf(file, PATH_MAX, "%s/n_inode_alloc-%" PRIu64 ".dat", 
 			 test_root, iter);
-		if ((fd = open(file, O_CREAT | O_RDWR, S_IRWXU)) == -1) {
+		if ((fd = open(file, O_CREAT | O_RDWR | (reuse ? O_EXCL : 0), S_IRWXU)) == -1) {
 			if (errno == ENOSPC) {
 				fprintf(stderr, "# CAPACITY_STOP phase=work bench=MWCL worker=%d created=%llu target=%llu errno=28\n",
 					worker->id, (unsigned long long)iter,

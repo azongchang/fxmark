@@ -58,7 +58,7 @@ static struct bench_desc bench_table[] = {
 	  &n_shdir_rd_bg_ops },
 	{ "MRPL", "path resolution for a private file", &n_priv_path_rsl_ops },
 	{ "MRPM",
-	  "path resolution: each process does stat() at random files in 8-level directories with 8-branching-out factor",
+	  "path resolution: each process does stat() in a five-component tree with configurable fanout",
 	  &n_path_rsl_ops },
 	{ "MRPM_bg", "path resolution  with a background writer",
 	  &n_path_rsl_bg_ops },
@@ -174,6 +174,8 @@ static void usage(FILE *out)
 
 	fprintf(out, "Usage: %s\n", __progname);
 	fprintf(out, "  environment FXMARK_FILE_LIMIT: MRDL per-worker input, MWRM total input, MWCL per-worker cap (0=timed)\n");
+	fprintf(out, "  environment FXMARK_DATASET_PROTOCOL: path-tree-v1/shared-readdir-v1/private-files-v1 (validated reuse)\n");
+	fprintf(out, "  environment FXMARK_PATH_BRANCHES: MRPM/MRPH/MRPM_bg fixed path fanout (2..8, default 8); depth stays 5\n");
 	fprintf(out, "  --type     = benchmark type\n");
 	for (; bd->name != NULL; ++bd)
 		fprintf(out, "    %s: %s\n", bd->name, bd->desc);

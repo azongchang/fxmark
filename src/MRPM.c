@@ -15,12 +15,6 @@
 #include "util.h"
 
 #define PATH_DEPTH 5
-#define BRANCHING_OUT_FACTOR 8
-static const unsigned int mods[PATH_DEPTH] = {BRANCHING_OUT_FACTOR,
-					      BRANCHING_OUT_FACTOR, 
-					      BRANCHING_OUT_FACTOR,
-					      BRANCHING_OUT_FACTOR,
-					      BRANCHING_OUT_FACTOR};
 
 static void set_digits(unsigned int len, 
 		       unsigned int *digits, const unsigned int *mods, 
@@ -53,33 +47,47 @@ static void randomize_digits(unsigned int len, unsigned int *digits)
 
 static int pre_work(struct worker *worker)
 {
+	unsigned int fanout = fxmark_path_fanout();
+	unsigned int mods[PATH_DEPTH] = {fanout, fanout, fanout, fanout, fanout};
 	char path[PATH_MAX];
 	unsigned int i, j, k, l, m; 
 	int rc = 0;
+	int reuse = fxmark_dataset_mode("path-tree-v1");
 	unsigned int index = worker - worker->bench->workers;
 	unsigned int stride = worker->bench->parallel_init ? worker->bench->ncpu : 1;
+
+	if (!fanout || reuse < 0)
+		return EINVAL;
+	if (index == 0)
+		printf("# PATH_SHAPE bench=MRPM depth=5 branches=%u files=%u\n",
+		       fanout, fanout * fanout * fanout * fanout * fanout);
 
 	/* a leader takes over all pre_work() */
 	if (!worker->bench->parallel_init && index != 0)
 		return 0;
 
 	/* create test files */
-	for (i = 0; i < BRANCHING_OUT_FACTOR; ++i) {
-		for (j = 0; j < BRANCHING_OUT_FACTOR; ++j) {
+	for (i = 0; i < fanout; ++i) {
+		for (j = 0; j < fanout; ++j) {
 			if (worker->bench->parallel_init &&
-			    (i * BRANCHING_OUT_FACTOR + j) % stride != index)
+			    (i * fanout + j) % stride != index)
 				continue;
-			for (k = 0; k < BRANCHING_OUT_FACTOR; ++k) {
-				for (l = 0; l < BRANCHING_OUT_FACTOR; ++l) {
+			for (k = 0; k < fanout; ++k) {
+				for (l = 0; l < fanout; ++l) {
 					unsigned int test_dir[] = {i, j, k, l};
 					set_test_path(worker, 4, test_dir, mods, path);
-					rc = mkdir_p(path);
+					rc = reuse ? 0 : mkdir_p(path);
 					if (rc) goto err_out;
 
-					for (m = 0; m < BRANCHING_OUT_FACTOR; ++m) {
+					for (m = 0; m < fanout; ++m) {
 						unsigned int test_file[] = {i, j, k, l, m};
 						int fd;
 						set_test_path(worker, 5, test_file, mods, path);
+						if (reuse) {
+							rc = fxmark_dataset_file(path);
+							if (rc) return rc;
+							continue;
+						}
 						if ((fd = open(path, 
 							       O_CREAT | O_RDWR, 
 							       S_IRWXU)) == -1)
@@ -99,12 +107,17 @@ err_out:
 
 static int main_work(struct worker *worker)
 {
+	unsigned int fanout = fxmark_path_fanout();
+	unsigned int mods[PATH_DEPTH] = {fanout, fanout, fanout, fanout, fanout};
 	struct bench *bench = worker->bench;
 	char path[PATH_MAX];
 	unsigned int digits[PATH_DEPTH] = {worker->id, };
 	struct stat sb;
 	int rc = 0;
 	uint64_t iter = 0;
+
+	if (!fanout)
+		return EINVAL;
 
 	for (iter = 0; !bench->stop; ++iter) {
 		randomize_digits(PATH_DEPTH, digits);

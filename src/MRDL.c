@@ -27,6 +27,11 @@ static void set_test_file(struct worker *worker,
 			  uint64_t file_id, char *test_file)
 {
 	struct fx_opt *fx_opt = fx_opt_worker(worker);
+	if (worker->private[1]) {
+		sprintf(test_file, "%s/%d/n_inode_alloc-%" PRIu64 ".dat",
+			fx_opt->root, worker->id, file_id);
+		return;
+	}
 	sprintf(test_file, "%s/%d/n_dir_rd-%d-%" PRIu64 ".dat",
 		fx_opt->root, worker->id, worker->id, file_id);
 }
@@ -46,6 +51,17 @@ static int pre_work(struct worker *worker)
 	rc = fxmark_file_limit(&limit);
 	if (rc)
 		return rc;
+	int reuse = fxmark_dataset_mode("private-files-v1");
+	if (reuse < 0 || (reuse && !limit)) return EINVAL;
+	worker->private[1] = reuse;
+	if (reuse) {
+		for (; worker->private[0] < limit; ++worker->private[0]) {
+			set_test_file(worker, worker->private[0], path);
+			rc = fxmark_dataset_file(path);
+			if (rc) return rc;
+		}
+		return 0;
+	}
 	stop_pre_work = 0;
 	/* A fixed input is independent of worker speed and duration. */
 	if (signal(SIGALRM, sighandler) == SIG_ERR) {
