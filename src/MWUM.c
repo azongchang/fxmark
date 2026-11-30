@@ -50,6 +50,7 @@ static int pre_work(struct worker *worker)
 		rc = errno;
 		goto err_out;
 	}
+	/* Preparation is not the measured core window. */
 	if (!prepared_target)
 		alarm(bench->duration * 3);
 

@@ -174,6 +174,7 @@ static void usage(FILE *out)
 
 	fprintf(out, "Usage: %s\n", __progname);
 	fprintf(out, "  environment FXMARK_FILE_LIMIT: MRDL per-worker input, MWRM total input, MWCL per-worker cap (0=timed)\n");
+	fprintf(out, "  environment FXMARK_CREATE_TOTAL: fixed-total MWCL/MWCM cap, overrides MWCL per-worker cap (0=legacy)\n");
 	fprintf(out, "  environment FXMARK_DATASET_PROTOCOL: path-tree-v1/shared-readdir-v1/private-files-v1 (validated reuse)\n");
 	fprintf(out, "  environment FXMARK_PATH_BRANCHES: MRPM/MRPH/MRPM_bg fixed path fanout (2..8, default 8); depth stays 5\n");
 	fprintf(out, "  --type     = benchmark type\n");
@@ -210,6 +211,11 @@ int main(int argc, char *argv[])
 {
 	struct cmd_opt opt = {NULL, 0, 0, 0, 0, NULL};
 	struct bench *bench; 
+
+	if (argc == 2 && !strcmp(argv[1], "--affinity-protocol")) {
+		puts("native-worker-singleton-v1");
+		return 0;
+	}
 
 	/* parse command line options */
 	if (parse_option(argc, argv, &opt) < 4) {

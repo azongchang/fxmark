@@ -18,6 +18,17 @@
 static int pre_work(struct worker *worker)
 {
 	struct fx_opt *fx_opt = fx_opt_worker(worker);
+	uint64_t total, limit;
+	int ret = fxmark_create_share(worker, &total, &limit);
+
+	if (ret)
+		return ret;
+	worker->private[0] = limit;
+	worker->private[1] = !!total;
+	if (total)
+		printf("# CREATE_TARGET bench=MWCM worker=%td cpu=%d total=%" PRIu64
+		       " target=%" PRIu64 "\n", worker - worker->bench->workers,
+		       worker->id, total, limit);
 	return mkdir_p(fx_opt->root);
 }
 
@@ -27,9 +38,11 @@ static int main_work(struct worker *worker)
 	struct bench *bench = worker->bench;
 	struct fx_opt *fx_opt = fx_opt_bench(bench);
 	uint64_t iter;
+	uint64_t limit = worker->private[0];
+	int bounded = worker->private[1];
 	int rc = 0;
 
-	for (iter = 0; !bench->stop; ++iter) {
+	for (iter = 0; !bench->stop && (!bounded || iter < limit); ++iter) {
 		char file[PATH_MAX];
 		int fd;
 		/* create and close */
@@ -40,6 +53,8 @@ static int main_work(struct worker *worker)
 		close(fd);
 	}
 out:
+	if (!rc && bounded && iter == limit)
+		worker->work_done = 1;
 	worker->works = (double)iter;
 	return rc;
 err_out:

@@ -62,10 +62,15 @@ static void arm_parent_death_signal_or_exit(void)
 
 static int setaffinity(int c)
 {
-        cpu_set_t cpuset;
+        cpu_set_t cpuset, observed;
+        if (c < 0 || c >= CPU_SETSIZE)
+                return EINVAL;
         CPU_ZERO(&cpuset);
         CPU_SET(c, &cpuset);
-        return sched_setaffinity(0, sizeof(cpuset), &cpuset);
+        if (sched_setaffinity(0, sizeof(cpuset), &cpuset) ||
+            sched_getaffinity(0, sizeof(observed), &observed))
+                return errno;
+        return CPU_COUNT(&observed) == 1 && CPU_EQUAL(&cpuset, &observed) ? 0 : EINVAL;
 }
 
 struct bench *alloc_bench(int ncpu, int nbg)
@@ -127,10 +132,17 @@ static void worker_main(void *arg)
 	int err = 0;
 
 	/* set affinity */
-	setaffinity(worker->id);
+	err = setaffinity(worker->id);
+	if (err)
+		fprintf(stderr, "# ERROR: worker CPU binding/readback failed: cpu=%d ret=%d\n",
+			worker->id, err);
+	else {
+		fprintf(stdout, "# CPU_BIND worker=%d cpu=%d affinity=single\n", worker_index, worker->id);
+		fflush(stdout);
+	}
 
 	/* pre-work */
-	if (bench->ops.pre_work) {
+	if (!err && bench->ops.pre_work) {
 		err = bench->ops.pre_work(worker);
 		if (err)
 			print_backtrace();

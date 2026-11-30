@@ -73,9 +73,9 @@ void fxmark_resource_failure(struct worker *worker, const char *phase,
 	errno = saved_errno;
 }
 
-int fxmark_file_limit(uint64_t *limit)
+static int env_file_limit(const char *name, uint64_t *limit)
 {
-	const char *value = getenv("FXMARK_FILE_LIMIT");
+	const char *value = getenv(name);
 	char *end;
 	unsigned long long count;
 
@@ -90,6 +90,26 @@ int fxmark_file_limit(uint64_t *limit)
 		return EINVAL;
 	*limit = count;
 	return 0;
+}
+
+int fxmark_file_limit(uint64_t *limit)
+{
+	return env_file_limit("FXMARK_FILE_LIMIT", limit);
+}
+
+int fxmark_create_share(struct worker *worker, uint64_t *total,
+			uint64_t *share)
+{
+	int ret = env_file_limit("FXMARK_CREATE_TOTAL", total);
+
+	*share = 0;
+	if (ret || !*total)
+		return ret;
+	if (worker->bench->nbg || getenv("FXMARK_DATASET_PROTOCOL"))
+		return EINVAL;
+	/* worker->id is a CPU number, which need not be a dense ordinal. */
+	return fxmark_file_share(*total, worker->bench->ncpu,
+				worker - worker->bench->workers, share);
 }
 
 int fxmark_file_share(uint64_t total, int workers, int id, uint64_t *share)

@@ -12,6 +12,10 @@ int fxmark_file_share(uint64_t total, int workers, int id, uint64_t *share);
 /* Fixed five-component path shape; 0 rejects an invalid override. */
 unsigned int fxmark_path_fanout(void);
 struct worker;
+/* Optional fixed-total MWCL/MWCM input. Zero retains each bench's old policy.
+ * Positive totals partition deterministically; zero shares are still bounded.
+ */
+int fxmark_create_share(struct worker *worker, uint64_t *total, uint64_t *share);
 /* Explicit dataset protocol; 0=standalone, 1=reuse, negative errno=invalid. */
 int fxmark_dataset_mode(const char *protocol);
 int fxmark_dataset_file(const char *path);

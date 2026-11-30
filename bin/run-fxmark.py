@@ -655,6 +655,13 @@ class Runner(object):
                         "--profbegin", "\"%s\"" % (self.perfmon_start if self.PERFMON_LEVEL != -1 else ""),
                         "--profend",   "\"%s\"" % (self.perfmon_stop if self.PERFMON_LEVEL != -1 else ""),
                         "--proflog", self.perfmon_log])
+        if bench.startswith(('filebench_', 'dbench_')):
+            pin = os.path.join(SSRFS_ROOT_DIR, 'utils/evals/affinity/pin-eval.py')
+            # Keep sudo outside the injected process tree (setuid exec strips LD_PRELOAD).
+            payload = cmd.removeprefix('sudo ')
+            cmd = 'sudo python3 %s --cpus %s --output %s -- sh -c %s' % (
+                shlex.quote(pin), shlex.quote(self.active_cpuset),
+                shlex.quote(self.perfmon_log + '.affinity.json'), shlex.quote(payload))
         fxmark_timeout = self.CASE_TIMEOUT
         if fxmark_timeout is None:
             fxmark_timeout = self.DURATION * 2 + 30
@@ -675,6 +682,10 @@ class Runner(object):
                       self.dev_null)
 
     def run(self, run_filters=None):
+        if not self.DRYRUN:
+            protocol = subprocess.check_output([self.fxmark_path, '--affinity-protocol'], text=True).strip()
+            if protocol != 'native-worker-singleton-v1':
+                raise RuntimeError('rebuild fxmark: checked singleton affinity required')
         configs = run_filters or [self.FILTER]
         ssrfs_enabled = False
         try:

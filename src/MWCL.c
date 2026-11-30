@@ -23,6 +23,19 @@ static void set_test_root(struct worker *worker, char *test_root)
 static int pre_work(struct worker *worker)
 {
 	char test_root[PATH_MAX];
+	uint64_t total, limit;
+	int ret = fxmark_create_share(worker, &total, &limit);
+
+	if (ret)
+		return ret;
+	if (!total && (ret = fxmark_file_limit(&limit)))
+		return ret;
+	worker->private[0] = limit;
+	worker->private[1] = total || limit;
+	if (total)
+		printf("# CREATE_TARGET bench=MWCL worker=%td cpu=%d total=%" PRIu64
+		       " target=%" PRIu64 "\n", worker - worker->bench->workers,
+		       worker->id, total, limit);
 	set_test_root(worker, test_root);
 	return mkdir_p(test_root);
 }
@@ -33,16 +46,13 @@ static int main_work(struct worker *worker)
 	struct bench *bench = worker->bench;
 	uint64_t iter;
 	int rc = 0;
-	uint64_t limit;
+	uint64_t limit = worker->private[0];
+	int bounded = worker->private[1];
 	int reuse = fxmark_dataset_mode("private-files-v1");
 	if (reuse < 0) return -reuse;
 
-	rc = fxmark_file_limit(&limit);
-	if (rc)
-		return rc;
-
 	set_test_root(worker, test_root);
-	for (iter = 0; !bench->stop && (!limit || iter < limit); ++iter) {
+	for (iter = 0; !bench->stop && (!bounded || iter < limit); ++iter) {
 		char file[PATH_MAX];
 		int fd;
 		/* create and close */
@@ -61,7 +71,7 @@ static int main_work(struct worker *worker)
 		close(fd);
 	}
 out:
-	if (!rc && limit && iter == limit)
+	if (!rc && bounded && iter == limit)
 		worker->work_done = 1;
 	worker->works = (double)iter;
 	return rc;
