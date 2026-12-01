@@ -92,8 +92,12 @@ static inline int worker_can_submit(struct worker *worker)
 
 static inline void worker_completed(struct worker *worker)
 {
-	if (worker->bench->cutoff && bench_monotonic_ns() < worker->bench->end_ns)
-		__atomic_add_fetch(&worker->completed, 1, __ATOMIC_RELAXED);
+	if (worker->bench->cutoff && bench_monotonic_ns() < worker->bench->end_ns) {
+		uint64_t completed = __atomic_load_n(&worker->completed, __ATOMIC_RELAXED);
+
+		/* This worker is the only writer. The supervisor takes a snapshot. */
+		__atomic_store_n(&worker->completed, completed + 1, __ATOMIC_RELAXED);
+	}
 }
 
 struct bench *alloc_bench(int ncpu, int nbg);
