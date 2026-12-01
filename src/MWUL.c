@@ -107,7 +107,15 @@ static int pre_work(struct worker *worker)
             rc = errno;
             goto err_out;
         }
-        close(fd);
+        if (close(fd) && bench->cutoff) {
+            rc = errno;
+            goto err_out;
+        }
+        if (bench->cutoff) {
+            rc = fxmark_dataset_file(path);
+            if (rc)
+                goto err_out;
+        }
     }
     goto out;
  err_out:
@@ -123,11 +131,12 @@ static int main_work(struct worker *worker)
     uint64_t iter;
     int rc = 0;
 
-    for (iter = 0; iter < worker->private[0] && !bench->stop; ++iter) {
+    for (iter = 0; iter < worker->private[0] && worker_can_submit(worker); ++iter) {
         char file[PATH_MAX];
         set_test_file(worker, iter, file);
         if (unlink(file))
             goto err_out;
+        worker_completed(worker);
     }
  out:
     worker->works = (double)iter;

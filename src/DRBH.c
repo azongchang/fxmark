@@ -90,11 +90,13 @@ static int main_work(struct worker *worker)
         if(bench->directio && (fcntl(fd, F_SETFL, O_DIRECT)==-1))
                 goto err_out;
 
-        for (iter = 0; !bench->stop; ++iter) {
+        for (iter = 0; worker_can_submit(worker); ++iter) {
                 if (pread(fd, page, PAGE_SIZE, 0) != PAGE_SIZE)
                         goto err_out;
+                worker_completed(worker);
         }
-        close(fd);
+        if (!bench->cutoff)
+            close(fd);
 out:
         worker->works = (double)iter;
         return rc;

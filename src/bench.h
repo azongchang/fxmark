@@ -3,6 +3,7 @@
 #define __BENCH_H__
 #include <stdint.h>
 #include <stdio.h>
+#include <time.h>
 #include <linux/limits.h>
 
 /* architecture dependent configuration */ 
@@ -42,6 +43,8 @@ struct bench {
 	char profile_stop_cmd[BENCH_PROFILE_CMD_BYTES];
 	char profile_stat_file[PATH_MAX];
 	char args[BENCH_ARG_BYTES];
+	int cutoff;
+	uint64_t start_ns, end_ns;
 } CACHELINE_ALIGNED;
 
 struct worker {
@@ -65,7 +68,33 @@ struct worker {
 	/* Preserve the existing main_work timestamps, before post_work. */
 	volatile uint64_t core_start_us;
 	volatile uint64_t core_end_us;
+	int tid;
+	uint64_t prepared;
+	uint64_t completed;
+	int error;
+	int exhausted;
 } CACHELINE_ALIGNED;
+
+static inline uint64_t bench_monotonic_ns(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+
+static inline int worker_can_submit(struct worker *worker)
+{
+	struct bench *bench = worker->bench;
+
+	return !bench->stop && (!bench->cutoff || bench_monotonic_ns() < bench->end_ns);
+}
+
+static inline void worker_completed(struct worker *worker)
+{
+	if (worker->bench->cutoff && bench_monotonic_ns() < worker->bench->end_ns)
+		__atomic_add_fetch(&worker->completed, 1, __ATOMIC_RELAXED);
+}
 
 struct bench *alloc_bench(int ncpu, int nbg);
 void run_bench(struct bench *bench);

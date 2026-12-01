@@ -118,11 +118,13 @@ static int main_work(struct worker *worker)
                 goto err_out;
 
         pos = PRIVATE_REGION_SIZE * worker->id;
-        for (iter = 0; !bench->stop; ++iter) {
+        for (iter = 0; worker_can_submit(worker); ++iter) {
                 if (pwrite(fd, page, PAGE_SIZE, pos) != PAGE_SIZE)
                         goto err_out;
+                worker_completed(worker);
         }
-        close(fd);
+        if (!bench->cutoff)
+            close(fd);
 out:
         worker->works = (double)iter;
         return rc;
@@ -134,6 +136,7 @@ err_out:
 }
 
 struct bench_operations n_mtime_upt_ops = {
+        .parallel_pre_work = 1,
         .pre_work  = pre_work, 
         .main_work = main_work,
 };

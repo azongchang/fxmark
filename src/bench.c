@@ -10,11 +10,14 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <inttypes.h>
+#include <fcntl.h>
 
 #include <execinfo.h>
 #include <sys/wait.h>
 
 #include "bench.h"
+#include "fxmark.h"
 #include "cpupol.h"
 #include "rdtsc.h"
 
@@ -122,6 +125,34 @@ static void print_backtrace(void)
 	backtrace_symbols_fd(buffer, nptrs, STDERR_FILENO);
 }
 
+static void cutoff_sleep(uint64_t ns)
+{
+	struct timespec when = {ns / 1000000000, ns % 1000000000};
+	int error;
+
+	do {
+		error = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &when, NULL);
+	} while (error == EINTR);
+	if (error)
+		exit(1);
+}
+
+static void cutoff_worker(struct worker *worker)
+{
+	struct bench *bench = worker->bench;
+	int rc;
+
+	while (!__atomic_load_n(&bench->start, __ATOMIC_ACQUIRE))
+		usleep(1000);
+	cutoff_sleep(bench->start_ns);
+	rc = bench->ops.main_work(worker);
+	__atomic_store_n(&worker->error, rc, __ATOMIC_RELEASE);
+	if (!rc && bench_monotonic_ns() < bench->end_ns)
+		__atomic_store_n(&worker->exhausted, 1, __ATOMIC_RELAXED);
+	for (;;)
+		pause();
+}
+
 static void worker_main(void *arg)
 {
 	struct worker *worker = (struct worker*)arg;
@@ -156,8 +187,9 @@ static void worker_main(void *arg)
 	 * sees a consistent snapshot.
 	 */
 	worker->ret = err;
-	wmb();
-	worker->ready = 1;
+	worker->tid = getpid();
+	worker->prepared = worker->private[0];
+	__atomic_store_n(&worker->ready, 1, __ATOMIC_RELEASE);
 
 	/* skip barrier and main_work when init failed */
 	if (err) {
@@ -173,7 +205,7 @@ static void worker_main(void *arg)
 		 * against an unprepared tree and the case fails with the
 		 * real error visible in worker 0's ret.
 		 */
-		if (!worker_index && !bench->parallel_init) {
+		if (!worker_index && !bench->parallel_init && !bench->cutoff) {
 			fprintf(stderr,
 				"# ERROR: worker 0 init failed: ret=%d (%s)\n",
 				err, strerror(err));
@@ -181,6 +213,11 @@ static void worker_main(void *arg)
 			wmb();
 		}
 		worker->clocks = 1;
+		return;
+	}
+
+	if (bench->cutoff) {
+		cutoff_worker(worker);
 		return;
 	}
 
@@ -387,14 +424,125 @@ static void run_bench_parallel(struct bench *bench)
 		system(bench->profile_stop_cmd);
 }
 
+static void cutoff_ready(struct bench *bench, int index, pid_t child, uint64_t limit)
+{
+	struct worker *worker = &bench->workers[index];
+	cpu_set_t cpus;
+	int status;
+
+	while (bench_monotonic_ns() < limit) {
+		if (waitpid(child, &status, WNOHANG) != 0)
+			break;
+		if (__atomic_load_n(&worker->ready, __ATOMIC_ACQUIRE)) {
+			if (!worker->ret && worker->tid == child &&
+			    !sched_getaffinity(child, sizeof(cpus), &cpus) &&
+			    CPU_COUNT(&cpus) == 1 && CPU_ISSET(worker->id, &cpus))
+				return;
+			break;
+		}
+		usleep(1000);
+	}
+	fprintf(stderr, "# ERROR: cutoff worker %d failed preparation or CPU verification (rc=%d)\n",
+		index, worker->ret);
+	exit(1);
+}
+
+/* The supervisor remains independent of every foreground syscall. */
+static void run_bench_cutoff(struct bench *bench, int receipt)
+{
+	const char *root = fx_opt_bench(bench)->root;
+	const char *limit_text = getenv("FXMARK_INIT_TIMEOUT_SEC");
+	uint64_t units = 0, errors = 0, ready_ns, sampled_ns;
+	uint64_t completed[bench->ncpu];
+	int faults[bench->ncpu], exhausted[bench->ncpu];
+	pid_t children[bench->ncpu];
+	unsigned long limit = limit_text ? strtoul(limit_text, NULL, 10) : 3600;
+	uint64_t ready_limit = bench_monotonic_ns() + limit * 1000000000ULL;
+	int fd;
+
+	if (bench->nbg || bench->profile_start_cmd[0] || !limit || receipt < 3)
+		exit(1);
+	bench->cutoff = 1;
+	for (int i = 0; i < bench->ncpu; i++) {
+		/* Keep the serial initialization order used by run_bench(). */
+		int index = bench->parallel_init ? i : (i + 1) % bench->ncpu;
+		pid_t child = fork();
+
+		if (child < 0)
+			exit(1);
+		if (!child) {
+			close(receipt);
+			arm_parent_death_signal_or_exit();
+			worker_main(&bench->workers[index]);
+			_exit(1);
+		}
+		children[index] = child;
+		if (!bench->parallel_init)
+			cutoff_ready(bench, index, child, ready_limit);
+	}
+	if (bench->parallel_init)
+		for (int i = 0; i < bench->ncpu; i++)
+			cutoff_ready(bench, i, children[i], ready_limit);
+
+	fd = open(root, O_RDONLY | O_DIRECTORY);
+	if (fd < 0 || syncfs(fd) || close(fd)) {
+		perror("FxMark preparation sync");
+		exit(1);
+	}
+	ready_ns = bench_monotonic_ns();
+	bench->start_ns = ready_ns + 100000000;
+	bench->end_ns = bench->start_ns + (uint64_t)bench->duration * 1000000000;
+	__atomic_store_n(&bench->start, 1, __ATOMIC_RELEASE);
+	cutoff_sleep(bench->end_ns);
+	sampled_ns = bench_monotonic_ns();
+	for (int i = 0; i < bench->ncpu; i++) {
+		struct worker *w = &bench->workers[i];
+		int status;
+
+		completed[i] = __atomic_load_n(&w->completed, __ATOMIC_RELAXED);
+		exhausted[i] = __atomic_load_n(&w->exhausted, __ATOMIC_RELAXED);
+		faults[i] = __atomic_load_n(&w->error, __ATOMIC_ACQUIRE);
+		if (!faults[i] && waitpid(children[i], &status, WNOHANG) != 0)
+			faults[i] = ECHILD;
+		units += completed[i];
+		errors += faults[i] != 0;
+	}
+
+	if (dprintf(receipt, "{\"event\":\"window\",\"protocol\":\"fxmark-cutoff-v1\","
+		    "\"receipt_ns\":%" PRIu64 ",\"result\":{\"ready_ns\":%" PRIu64
+		    ",\"start_ns\":%" PRIu64 ",\"end_ns\":%" PRIu64 ",\"completed\":%" PRIu64
+		    ",\"errors\":%" PRIu64 ",\"workers\":[",
+		    sampled_ns, ready_ns, bench->start_ns, bench->end_ns, units, errors) < 0)
+		exit(1);
+	for (int i = 0; i < bench->ncpu; i++) {
+		struct worker *w = &bench->workers[i];
+
+		if (dprintf(receipt, "%s{\"tid\":%d,\"cpu\":%d,\"prepared\":%" PRIu64
+			    ",\"completed\":%" PRIu64 ",\"exhausted\":%d,\"error\":%d}",
+			    i ? "," : "", w->tid, w->id, w->prepared, completed[i],
+			    exhausted[i], faults[i]) < 0)
+			exit(1);
+	}
+	if (dprintf(receipt, "]}}\n") < 0)
+		exit(1);
+	close(receipt);
+	for (;;)
+		pause();
+}
+
 void run_bench(struct bench *bench)
 {
 	pid_t children[bench->ncpu];
 	int i;
 	const char *parallel = getenv("FXMARK_PARALLEL_INIT");
+	const char *receipt = getenv("FXMARK_CUTOFF_FD");
 
 	bench->parallel_init = bench->ops.parallel_pre_work &&
 		parallel && !strcmp(parallel, "1");
+	if (receipt) {
+		run_bench_cutoff(bench, atoi(receipt));
+		return;
+	}
 	if (bench->parallel_init) {
 		run_bench_parallel(bench);
 		return;

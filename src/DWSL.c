@@ -75,14 +75,18 @@ static int main_work(struct worker *worker)
 
 	/* fsync */
 	fd = (int)worker->private[0];
-	for (iter = 0; !bench->stop; ++iter) {
+	for (iter = 0; worker_can_submit(worker); ++iter) {
 	        if (pwrite(fd, page, PAGE_SIZE, 0) != PAGE_SIZE)
 			goto err_out;
+		if (bench->cutoff && !worker_can_submit(worker))
+			break;
 		if (fsync(fd) == -1)
 			goto err_out;
+	        worker_completed(worker);
 	}
 out:
-	close(fd);
+	if (!bench->cutoff)
+		close(fd);
 	worker->works = (double)iter;
 	return rc;
 err_out:

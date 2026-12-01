@@ -63,12 +63,13 @@ static int main_work(struct worker *worker)
 	uint64_t iter;
 	int rc = 0;
 
-	for (iter = 0; !bench->stop; ++iter) {
+	for (iter = 0; worker_can_submit(worker); ++iter) {
 		set_test_file(worker, worker->private[0], old_path);
 		set_test_file(worker, ++worker->private[0], new_path);
 		rc = rename(old_path, new_path);
 		if (rc)
 			goto err_out;
+		worker_completed(worker);
 	}
 out:
 	bench->stop = 1;

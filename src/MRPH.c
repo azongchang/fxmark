@@ -117,12 +117,13 @@ static int main_work(struct worker *worker)
 	if (!fanout)
 		return EINVAL;
 
-	for (iter = 0; !bench->stop; ++iter) {
+	for (iter = 0; worker_can_submit(worker); ++iter) {
 		same_digits(PATH_DEPTH, digits);
 		set_test_path(worker, PATH_DEPTH, digits, mods, path);
 
 		if (stat(path, &sb) == -1)
 			goto err_out;
+		worker_completed(worker);
 	}
 out:
 	worker->works = (double)iter;

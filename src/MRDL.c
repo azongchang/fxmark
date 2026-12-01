@@ -109,13 +109,13 @@ static int main_work(struct worker *worker)
 	int rc = 0;
 
 	set_test_root(worker, dir_path);
-	while (!bench->stop) {
+	while (worker_can_submit(worker)) {
 		dir = opendir(dir_path);
 		if (!dir) {
 			rc = errno;
 			break;
 		}
-		while (!bench->stop) {
+		while (worker_can_submit(worker)) {
 			errno = 0;
 			entry = readdir(dir);
 			if (!entry) {
@@ -123,7 +123,10 @@ static int main_work(struct worker *worker)
 				break;
 			}
 			++iter;
+			worker_completed(worker);
 		}
+		if (bench->cutoff && !worker_can_submit(worker))
+			break;
 		if (closedir(dir) && !rc)
 			rc = errno;
 		if (rc)

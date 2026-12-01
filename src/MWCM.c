@@ -42,7 +42,7 @@ static int main_work(struct worker *worker)
 	int bounded = worker->private[1];
 	int rc = 0;
 
-	for (iter = 0; !bench->stop && (!bounded || iter < limit); ++iter) {
+	for (iter = 0; worker_can_submit(worker) && (!bounded || iter < limit); ++iter) {
 		char file[PATH_MAX];
 		int fd;
 		/* create and close */
@@ -50,7 +50,9 @@ static int main_work(struct worker *worker)
 			 fx_opt->root, worker->id, iter);
 		if ((fd = open(file, O_CREAT | O_RDWR, S_IRWXU)) == -1)
 			goto err_out;
-		close(fd);
+		if (close(fd) && bench->cutoff)
+			goto err_out;
+		worker_completed(worker);
 	}
 out:
 	if (!rc && bounded && iter == limit)

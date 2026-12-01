@@ -94,7 +94,7 @@ static int pre_work(struct worker *worker)
      * 372G SSD — while still giving ftruncate() plenty of shrink
      * steps for the 10s measure window. */
     for(; !stop_pre_work && worker->private[0] <
-             (prepared_target_pages && prepared_target_pages < (1ULL << 20) ?
+             (prepared_target_pages && prepared_target_pages <= (1ULL << (bench->cutoff ? 22 : 20)) ?
               prepared_target_pages : (1ULL << 20));
         ++worker->private[0]) {
       rc = write(fd, page, PAGE_SIZE);
@@ -181,14 +181,16 @@ static int main_work(struct worker *worker)
     if (!worker->private[0])
       goto out;
 
-    for (iter = --worker->private[0]; iter > 0 && !bench->stop; --iter) {
+    for (iter = --worker->private[0]; iter > 0 && worker_can_submit(worker); --iter) {
       if (ftruncate(fd, iter * PAGE_SIZE) == -1) {
         rc = errno;
         goto err_out;
       }
+      worker_completed(worker);
     }
  out:
-    close(fd);
+    if (!bench->cutoff)
+        close(fd);
     worker->works = (double)(worker->private[0] - iter);
     if (!rc && iter == 0 && !bench->stop)
       worker->work_done = 1;
